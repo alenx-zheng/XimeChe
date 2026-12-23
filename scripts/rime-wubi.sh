@@ -50,22 +50,42 @@ sha256_of() { # <file>
 download() { # <url> <dest>
     local url=$1 dest=$2 tmp
     tmp="${dest}.part.$$"
+
     mkdir -p "$(dirname "$dest")"
     rm -f "$tmp"
+
     if command -v curl >/dev/null 2>&1; then
-        # 交互式给进度条，CI 日志里只留错误（否则一整行 # 噪声）。
-        local progress="--progress-bar"
-        [ -t 2 ] || progress="--silent --show-error"
-        curl -fL --retry 3 --connect-timeout 15 "$progress" -o "$tmp" "$url" ||
-            { rm -f "$tmp"; die "下载失败：$url"; }
+        local curl_opts=(
+            -fL
+            --retry 3
+            --connect-timeout 15
+        )
+
+        # 交互式显示进度条，CI 环境静默下载但保留错误信息。
+        if [ -t 2 ]; then
+            curl_opts+=(--progress-bar)
+        else
+            curl_opts+=(--silent --show-error)
+        fi
+
+        curl "${curl_opts[@]}" -o "$tmp" "$url" ||
+            {
+                rm -f "$tmp"
+                die "下载失败：$url"
+            }
+
     elif command -v wget >/dev/null 2>&1; then
-        wget -O "$tmp" "$url" || { rm -f "$tmp"; die "下载失败：$url"; }
+        wget -O "$tmp" "$url" ||
+            {
+                rm -f "$tmp"
+                die "下载失败：$url"
+            }
     else
         die "需要 curl 或 wget 下载方案包（离线时用 XIME_RIME_WUBI_ZIP 指定本地 zip）"
     fi
+
     mv -f "$tmp" "$dest"
 }
-
 extract_zip() { # <zip> <dir>
     local zip=$1 dir=$2
     mkdir -p "$dir"
