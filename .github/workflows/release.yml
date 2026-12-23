@@ -1,4 +1,4 @@
-name: Release
+name: Build Packages
 
 on:
   push:
@@ -483,59 +483,3 @@ jobs:
           name: xime-arch-${{ matrix.engine }}
           path: packaging/arch/*.pkg.tar.zst
           if-no-files-found: error
-
-      # AUR 提交物：PKGBUILD + .SRCINFO + install 钩子（pkgver 已按 tag 覆写），
-      # 解开直接推到 aur.archlinux.org 的空仓库里即可。AUR 只收默认引擎版
-      # （librime）；libxime 版只作为 Release 附件。
-      - name: Generate AUR metadata
-        if: matrix.engine == 'librime'
-        run: |
-          cd packaging/arch
-          su builder -c "cd '$GITHUB_WORKSPACE/packaging/arch' && makepkg --printsrcinfo" > .SRCINFO
-          # 下面两步刻意不做静默判断：一旦失败就把 .SRCINFO 打出来，
-          # 避免出现「exit code 1 但日志空白」这种无从下手的失败。
-          if [ ! -s .SRCINFO ]; then
-            echo "::error::makepkg --printsrcinfo 没有产出内容（.SRCINFO 为空）"
-            exit 1
-          fi
-          head -3 .SRCINFO
-          # .SRCINFO 里除 pkgbase 外所有字段（含 pkgver）都带 TAB 缩进，
-          # 行首锚定的 ^pkgver 永远匹配不上。
-          if ! grep -qE '^[[:space:]]*pkgver = ' .SRCINFO; then
-            echo "::error::.SRCINFO 缺少 pkgver 字段，内容如下："
-            cat .SRCINFO
-            exit 1
-          fi
-          tar -czf "$GITHUB_WORKSPACE/xime-${{ needs.source.outputs.version }}-aur.tar.gz" \
-            PKGBUILD .SRCINFO xime.install
-
-      - name: Upload AUR files
-        if: matrix.engine == 'librime'
-        uses: actions/upload-artifact@v4
-        with:
-          name: xime-aur
-          path: xime-*-aur.tar.gz
-          if-no-files-found: error
-
-  release:
-    needs: [source, deb, rpm, arch]
-    # 手动触发的试跑只产出 artifact，不建 Release
-    if: github.ref_type == 'tag'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: List artifacts
-        run: ls -lh dist
-
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
-          generate_release_notes: true
