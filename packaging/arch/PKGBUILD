@@ -46,7 +46,7 @@ options=('!lto')
 # 版本与哈希。离线/打包机用本地包：
 #   XIME_RIME_WUBI_ZIP=/path/to/rime-wubi-2.2.2-extra.zip makepkg -si
 source=(
-    "$pkgname::git+$url.git#tag=$pkgver"
+    "$pkgname::git+$url.git#branch=main"
 )
 sha256sums=('SKIP')
 
