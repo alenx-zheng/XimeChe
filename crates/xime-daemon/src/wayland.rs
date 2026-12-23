@@ -541,7 +541,19 @@ impl WaylandLoop {
         //
         // 因此：只要 launcher 在运行（KWin 会话），就不做直连，改由 launcher
         // 传 fd 建立唯一连接。launcher 缺席（GNOME/wlroots）时才直连。
-        let launcher_running = xime_launcher_running();
+        let is_cosmic = std::env::var("XDG_CURRENT_DESKTOP")
+            .map(|d| d.to_uppercase().contains("COSMIC"))
+            .unwrap_or(false);
+
+        let launcher_running = if is_cosmic {
+            // COSMIC 没有 KWin launcher 机制，即使有残留的 xime-launcher
+            // 进程也不该等它的 fd——直接走独立连接。
+            debug!("COSMIC detected, skipping launcher wait");
+            false
+        } else {
+            xime_launcher_running()
+        };
+        // let launcher_running = xime_launcher_running();
         if launcher_running {
             debug!("xime-launcher is running, deferring to its fd (KWin mode)");
         } else {
