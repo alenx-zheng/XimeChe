@@ -1,29 +1,38 @@
+
 # Maintainer: Kor1 <kingzcheung@gmail.com>
-# Arch / Manjaro / EndeavourOS 打包配方（AUR 可直接使用）。
+# Arch / Manjaro / EndeavourOS 打包配方
 #
-# 本地构建:  cd packaging/arch && makepkg -si
-# CI 会用 tag 覆盖 pkgver，仓库里保持与 Cargo.toml 的 version 一致即可。
+# 本地构建:
+#   cd packaging/arch && makepkg -si
 #
-# 引擎后端：默认 librime（C++）；`XIME_ENGINE=libxime makepkg -si` 打纯 Rust
-# 引擎版，包名变成 xime-libxime（两个包文件清单相同，互相冲突）。
+# GitHub Actions:
+#   直接使用 checkout 后的仓库源码，不再从远程 Git 仓库检出 Tag。
+#
+# 引擎后端：默认 librime（C++）；XIME_ENGINE=libxime makepkg -si
+# 打纯 Rust 引擎版，包名变成 xime-libxime。
 
 if [ "${XIME_ENGINE:-librime}" = "libxime" ]; then
     pkgname=xime-libxime
 else
     pkgname=xime
 fi
+
 pkgver=0.2.0
 pkgrel=1
+
 if [ "${XIME_ENGINE:-librime}" = "libxime" ]; then
     pkgdesc="曦码 — 纯 Rust libxime 引擎与自绘候选窗的 Wayland 中文输入法"
 else
     pkgdesc="曦码 — 基于 Rime 引擎与自绘候选窗的 Wayland 中文输入法"
 fi
+
 arch=('x86_64' 'aarch64')
 url="https://github.com/ximeiorg/XimeChe"
 license=('GPL-3.0-or-later')
+
 # desktop-file-utils 不进 depends：它的 .desktop/MIME 缓存由 pacman 的
-# file trigger 钩子负责，.INSTALL 里不需要自己调（见 xime.install 注释）。
+# file trigger 钩子负责，.INSTALL 里不需要自己调。
+
 if [ "${XIME_ENGINE:-librime}" = "libxime" ]; then
     depends=('libxkbcommon' 'wayland' 'dbus' 'bzip2' 'gcc-libs' 'hicolor-icon-theme')
     conflicts=('xime')
@@ -31,41 +40,58 @@ else
     depends=('librime' 'libxkbcommon' 'wayland' 'dbus' 'bzip2' 'gcc-libs' 'hicolor-icon-theme')
     conflicts=('xime-libxime')
 fi
+
 makedepends=('cargo' 'rust' 'git' 'pkgconf' 'clang')
+
 install="xime.install"
-# 关闭 makepkg 的 LTO：默认 CFLAGS 会加 -flto=auto，ring 的 build script
-# 用 cc-rs 继承该标志编译自带 C 代码，产出 slim LTO 目标（符号表里只剩
-# __gnu_lto_slim）。rustc 链接时不带 -flto，LTO 插件不加载，bfd/lld 都无法
-# 按符号从 libring_core_0_17_14.a 拉取成员，链 sherpa-onnx-sys 的 build
-# script 时报大量 ring_core_0_17_14__* undefined reference。
-# Fedora 不受影响是因为它用 -ffat-lto-objects（fat LTO，归档含真实符号）。
+
+# 当前 PKGBUILD 位于 packaging/arch，
+# 仓库根目录为其上两级目录。
+_srcroot="$(realpath "$startdir/../..")"
+
+# 关闭 makepkg 的 LTO。
 options=('!lto')
-# 方案数据（rime-wubi 2.2.2-extra）不再是 git 子模块：package() 里的
-# packaging/stage.sh 会调 scripts/rime-wubi.sh，按钉死版本 + sha256 下载
-# （缓存在 ~/.cache/xime，校验后解压）。升级数据只需改那一个脚本里的
-# 版本与哈希。离线/打包机用本地包：
-#   XIME_RIME_WUBI_ZIP=/path/to/rime-wubi-2.2.2-extra.zip makepkg -si
-source=(
-    "$pkgname::git+$url.git#tag=$pkgver"
-)
-sha256sums=('SKIP')
+
+# 方案数据（rime-wubi 2.2.2-extra）不再是 git 子模块：
+# package() 里的 packaging/stage.sh 会调 scripts/rime-wubi.sh，
+# 按钉死版本 + sha256 下载并校验。
+#
+# 离线/打包机使用本地包：
+# XIME_RIME_WUBI_ZIP=/path/to/rime-wubi-2.2.2-extra.zip makepkg -si
+
+# 使用当前仓库工作区源码，不再远程克隆 Git 仓库。
+source=()
+sha256sums=()
+
+prepare() {
+    mkdir -p "$srcdir/$pkgname"
+
+    # 复制当前 fork 的源码到 makepkg 工作目录。
+    # 排除 Git 历史和本地 Cargo 编译缓存。
+    tar -C "$_srcroot" \
+        --exclude='./.git' \
+        --exclude='./target' \
+        -cf - . | tar -C "$srcdir/$pkgname" -xf -
+}
 
 build() {
     cd "$srcdir/$pkgname"
-    # 历史上 lld 链接 sherpa-onnx-sys 的 build script 报 ZSTD_*/ring_core_*
-    # undefined symbol，当时归因于 lld，改用 bfd 后一度通过；后经排查真实
-    # 原因是 makepkg 默认 LTO（见上面 options=('!lto') 的注释），slim LTO 归档
-    # 换哪个链接器都解不了符号。bfd 强制项保留作为双保险（rustc 1.90+ 在
-    # x86_64-linux-gnu 默认切到 rust-lld），bfd 对 GNU ld 行为最稳。
-    # 放在 RUSTFLAGS 末尾以覆盖前面的 -fuse-ld。
+
+    # 历史上 lld 链接 sherpa-onnx-sys 的 build script 报
+    # ZSTD_*/ring_core_* undefined symbol。
+    # 真实原因是 makepkg 默认 LTO，因此关闭 LTO。
+    # bfd 强制项作为双保险。
     export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-fuse-ld=bfd"
-    # 不用 --locked：libimedesktop 的 git 依赖在本地被 .cargo/config.toml patch
-    # 成路径依赖，Cargo.lock 没有对应 git 条目，构建时需要联网解析。
+
+    # 不用 --locked：libimedesktop 的 git 依赖在本地被
+    # .cargo/config.toml patch 成路径依赖，Cargo.lock 没有
+    # 对应 git 条目，构建时需要联网解析。
     if [ "${XIME_ENGINE:-librime}" = "libxime" ]; then
         cargo build --release --no-default-features --features libxime \
             -p xime-daemon -p xime-launcher -p xime-setup
     else
-        cargo build --release -p xime-daemon -p xime-launcher -p xime-setup
+        cargo build --release \
+            -p xime-daemon -p xime-launcher -p xime-setup
     fi
 }
 
